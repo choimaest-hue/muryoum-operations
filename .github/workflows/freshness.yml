@@ -1,0 +1,33 @@
+﻿name: Check published course freshness
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Require all districts and nationwide reconciliation
+        run: |
+          python3 - <<'PY'
+          import json, sys, time, urllib.request, urllib.error
+          for attempt in range(3):
+              try:
+                  with urllib.request.urlopen('https://muryoum.choimaest.workers.dev/v1/health', timeout=20) as response:
+                      data = json.load(response)
+                  scopes = {s['scope'] for s in data['coverage']}
+                  if data['configured'] and not data['stale'] and not data['delayedScopes'] and len(scopes)==26 and 'national:all' in scopes:
+                      print('All 25 districts and national data current')
+                      sys.exit(0)
+              except urllib.error.HTTPError as exc:
+                  if exc.code==503:
+                      data=json.load(exc)
+                      for key in data.get('delayedScopes', []):
+                          print('Delayed:', key)
+              except (OSError, ValueError, KeyError):
+                  print('Coverage check unavailable')
+              if attempt<2: time.sleep(20)
+          sys.exit('::error::Published catalog incomplete, stale or unreachable')
+          PY

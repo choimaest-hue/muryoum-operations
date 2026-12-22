@@ -1,4 +1,4 @@
-// Generated from muryoum backend. Source SHA-256: ccebc601438bdf4feb1a60696d52f4ce3c675f28112bb27116cdc7afb2bac3e4
+// Generated from muryoum backend. Source SHA-256: 4550db13cbfa0e9f39b72f5fde328871653bdf5d336ae8647b5a6a2137bc7b27
 // Rebuild with: node scripts/bundle-national.mjs
 
 // src/model.ts
@@ -172,8 +172,20 @@ async function collectNational({ token, mode = "national", force = false, fetche
   const usage = { sourceRequests: 0, workerRequests: 0, d1RowsRead: 0, d1RowsWritten: 0, kvReads: 0, kvWrites: 0, kvDeletes: 0, kvLists: 0 };
   const json = async (url, body) => {
     const internal = url.startsWith(API + "/internal/");
-    usage[internal ? "workerRequests" : "sourceRequests"]++;
-    const r = await fetcher(url, { method: body === void 0 ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(9e4), headers: { Accept: "application/json", "User-Agent": "muryoum-operations/2.0", ...internal ? { Authorization: "Bearer " + token } : {}, ...body === void 0 ? {} : { "Content-Type": "application/json" } }, ...body === void 0 ? {} : { body: JSON.stringify(body) } });
+    let r;
+    for (let attempt = 0; ; attempt++) {
+      usage[internal ? "workerRequests" : "sourceRequests"]++;
+      try {
+        r = await fetcher(url, { method: body === void 0 ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(9e4), headers: { Accept: "application/json", "User-Agent": "muryoum-operations/2.0", ...internal ? { Authorization: "Bearer " + token } : {}, ...body === void 0 ? {} : { "Content-Type": "application/json" } }, ...body === void 0 ? {} : { body: JSON.stringify(body) } });
+      } catch {
+        if (body !== void 0 || attempt >= 2) throw Error(internal ? "WORKER_NETWORK" : "SOURCE_NETWORK");
+        await new Promise((resolve) => setTimeout(resolve, 1e3 * (attempt + 1)));
+        continue;
+      }
+      if (body !== void 0 || attempt >= 2 || ![502, 503, 504].includes(r.status)) break;
+      await r.body?.cancel();
+      await new Promise((resolve) => setTimeout(resolve, 1e3 * (attempt + 1)));
+    }
     if (!r.ok) throw Error(`${internal ? "WORKER" : "SOURCE"}_HTTP_${r.status}`);
     let d;
     try {
@@ -284,7 +296,7 @@ try {
   await mkdir(output, { recursive: true });
   await writeFile(`${output}/national-audit.json`, JSON.stringify(report, null, 2));
 } catch (error) {
-  const code = error instanceof Error && /^(?:SOURCE|WORKER)_HTTP_\d{3}$|^(?:QUOTA_EXCEEDED|PUBLICATION_FAILED|SOURCE_CONTRACT_CHANGED|SOURCE_MAINTENANCE|INVALID_SOURCE_PAGE|INCOMPLETE_SOURCE|LIBRARY_SAVE_FAILED|EMPTY_VALIDATED_CATALOG|STAGING_NOT_CONFIRMED|PUBLICATION_NOT_CONFIRMED|CONFIGURATION_INCOMPLETE)$/.test(error.message) ? error.message : "COLLECTION_FAILED";
+  const code = error instanceof Error && /^(?:SOURCE|WORKER)_HTTP_\d{3}$|^(?:SOURCE_NETWORK|WORKER_NETWORK|WORKER_INVALID_RESPONSE|QUOTA_EXCEEDED|PUBLICATION_FAILED|SOURCE_CONTRACT_CHANGED|SOURCE_MAINTENANCE|INVALID_SOURCE_PAGE|INCOMPLETE_SOURCE|LIBRARY_SAVE_FAILED|EMPTY_VALIDATED_CATALOG|STAGING_NOT_CONFIRMED|PUBLICATION_NOT_CONFIRMED|CONFIGURATION_INCOMPLETE)$/.test(error.message) ? error.message : "COLLECTION_FAILED";
   console.error(JSON.stringify({ status: "error", code }));
   process.exitCode = 1;
 }
